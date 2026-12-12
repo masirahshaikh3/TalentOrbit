@@ -1,0 +1,36 @@
+# ------------------------------------------------------------------------------
+# TalentOrbit — local development services
+#
+# Usage:
+#   cp .env.example .env        # then edit the values
+#   docker compose up -d
+#   docker compose down         # stop
+#   docker compose down -v      # stop and delete the data volume
+#
+# Compose ships PostgreSQL only; the Go API and Python AI service are meant to
+# run directly on the host for fast feedback loops. Docker is optional — the
+# API applies migrations itself and `make migrate` works against any
+# PostgreSQL reachable over DATABASE_URL.
+# ------------------------------------------------------------------------------
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: talentorbit-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-talentorbit}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-talentorbit}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - talentorbit_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-talentorbit} -d ${POSTGRES_DB:-talentorbit}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  talentorbit_pgdata:

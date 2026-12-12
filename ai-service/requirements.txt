@@ -1,0 +1,4 @@
+# TalentOrbit AI service — runtime dependencies.
+# Install: python3 -m venv .venv && .venv/bin/pip install -r requirements.txt
+fastapi>=0.115,<1.0
+uvicorn>=0.30,<1.0
