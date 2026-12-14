@@ -3,33 +3,53 @@ import { Link } from "react-router-dom";
 import { ArrowRight, MapPin, Search, SearchX, Wallet } from "lucide-react";
 import { Panel, PanelHeader } from "../../components/ui/Panel";
 import { Badge, MatchScore } from "../../components/ui/Badge";
-import DemoBanner from "../../components/ui/DemoBanner";
 import EmptyState from "../../components/ui/EmptyState";
+import { ErrorBlock, LoadingBlock } from "../../components/ui/AsyncStates";
 import { cn } from "../../lib/cn";
-import { recommendedJobs } from "../../data/demo";
-import { relativeTime } from "../../lib/format";
+import { useAsync, useDebounced } from "../../lib/useAsync";
+import { searchJobs } from "../../lib/api";
+import { formatSalary, initialsOf, relativeTime } from "../../lib/format";
 
 const modes = ["All", "Remote", "Hybrid", "On-site"] as const;
 type Mode = (typeof modes)[number];
 
+const employmentTypes = ["Full-time", "Part-time", "Contract", "Internship"] as const;
+const experienceLevels = ["Junior", "Mid", "Senior", "Lead"] as const;
+
 export default function JobsPage() {
   const [query, setQuery] = useState("");
   const [mode, setMode] = useState<Mode>("All");
+  const [location, setLocation] = useState("");
+  const [employmentType, setEmploymentType] = useState("");
+  const [experience, setExperience] = useState("");
 
-  const jobs = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return recommendedJobs.filter((job) => {
-      const matchesMode = mode === "All" || job.workMode === mode;
-      if (!matchesMode) return false;
-      if (!needle) return true;
-      return (
-        job.title.toLowerCase().includes(needle) ||
-        job.company.toLowerCase().includes(needle) ||
-        job.location.toLowerCase().includes(needle) ||
-        job.skills.some((skill) => skill.toLowerCase().includes(needle))
-      );
-    });
-  }, [query, mode]);
+  const filters = useMemo(
+    () => ({
+      query: query.trim() || undefined,
+      location: location.trim() || undefined,
+      work_mode: mode === "All" ? undefined : mode,
+      employment_type: employmentType || undefined,
+      experience: experience || undefined,
+    }),
+    [query, location, mode, employmentType, experience],
+  );
+
+  const debouncedFilters = useDebounced(filters, 300);
+  const { data, error, loading, reload } = useAsync(
+    () => searchJobs(debouncedFilters),
+    [debouncedFilters],
+  );
+
+  const jobs = data ? data.jobs : [];
+  const total = data ? data.total : 0;
+
+  const clearFilters = () => {
+    setQuery("");
+    setMode("All");
+    setLocation("");
+    setEmploymentType("");
+    setExperience("");
+  };
 
   return (
     <div className="space-y-6">
@@ -40,13 +60,15 @@ export default function JobsPage() {
         </p>
       </header>
 
-      <DemoBanner note="Job listings are sample data; live matching arrives with the AI service in Phase 3." />
-
       <Panel>
         <PanelHeader
           title="Job board"
           description="Search by title, company, location or skill."
-          action={<Badge tone="slate">{jobs.length} of {recommendedJobs.length}</Badge>}
+          action={
+            <Badge tone="slate">
+              {data ? `${jobs.length} of ${total}` : "Loading…"}
+            </Badge>
+          }
         />
 
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
@@ -84,21 +106,59 @@ export default function JobsPage() {
           </div>
         </div>
 
+        <div className="mt-3 grid gap-3 sm:grid-cols-3">
+          <input
+            type="text"
+            value={location}
+            onChange={(event) => setLocation(event.target.value)}
+            placeholder="Location"
+            aria-label="Filter by location"
+            className="field"
+          />
+          <select
+            value={employmentType}
+            onChange={(event) => setEmploymentType(event.target.value)}
+            aria-label="Filter by employment type"
+            className="field"
+          >
+            <option value="">Any employment type</option>
+            {employmentTypes.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+          <select
+            value={experience}
+            onChange={(event) => setExperience(event.target.value)}
+            aria-label="Filter by experience level"
+            className="field"
+          >
+            <option value="">Any experience level</option>
+            {experienceLevels.map((option) => (
+              <option key={option} value={option}>
+                {option}
+              </option>
+            ))}
+          </select>
+        </div>
+
         <div className="mt-5">
-          {jobs.length === 0 ? (
+          {loading && !data ? (
+            <LoadingBlock label="Searching jobs" />
+          ) : error && !data ? (
+            <ErrorBlock
+              error={error}
+              onRetry={reload}
+              title="We could not load the job board"
+            />
+          ) : jobs.length === 0 ? (
             <EmptyState
               icon={<SearchX className="h-5 w-5" aria-hidden="true" />}
               title="No jobs match that search"
-              description="Try a different keyword or clear the filters to see the full sample list."
+              description="Try a different keyword or clear the filters to see every open role."
               action={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setQuery("");
-                    setMode("All");
-                  }}
-                  className="btn-ghost"
-                >
+                <button type="button" onClick={clearFilters} className="btn-ghost">
                   Clear search and filters
                 </button>
               }
@@ -113,16 +173,16 @@ export default function JobsPage() {
                   >
                     <div className="flex items-start justify-between gap-3">
                       <span className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-gradient-to-br from-orbit-600/70 to-ink-800 text-xs font-bold text-orbit-200 ring-1 ring-white/10">
-                        {job.companyInitials}
+                        {initialsOf(job.company)}
                       </span>
-                      <MatchScore score={job.matchScore} />
+                      {job.match_score !== null ? <MatchScore score={job.match_score} /> : null}
                     </div>
 
                     <h2 className="mt-3.5 text-base font-semibold text-slate-100 group-hover:text-white">
                       {job.title}
                     </h2>
                     <p className="mt-0.5 text-sm text-slate-400">
-                      {job.company} · {job.employmentType}
+                      {job.company} · {job.employment_type}
                     </p>
 
                     <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500">
@@ -132,16 +192,17 @@ export default function JobsPage() {
                       </span>
                       <span className="inline-flex items-center gap-1.5">
                         <Wallet className="h-3.5 w-3.5" aria-hidden="true" />
-                        {job.salary}
+                        {formatSalary(job.salary_min, job.salary_max, job.salary_currency) ||
+                          "Salary not listed"}
                       </span>
-                      <span>{relativeTime(job.postedAt)}</span>
+                      <span>{relativeTime(job.published_at ?? job.created_at)}</span>
                     </div>
 
                     <div className="mt-3.5 flex flex-wrap gap-1.5">
-                      <Badge tone="slate">{job.workMode}</Badge>
+                      <Badge tone="slate">{job.work_mode}</Badge>
                       {job.skills.slice(0, 3).map((skill) => (
-                        <Badge key={skill} tone="violet">
-                          {skill}
+                        <Badge key={skill.name} tone="violet">
+                          {skill.name}
                         </Badge>
                       ))}
                     </div>

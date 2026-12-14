@@ -1,0 +1,2 @@
+DROP TRIGGER IF EXISTS cvs_touch ON cvs;
+DROP TABLE IF EXISTS cvs;

@@ -20,6 +20,14 @@ var (
 	ErrDuplicateEmail = errors.New("store: email already registered")
 	// ErrUnavailable is returned when the database cannot be reached.
 	ErrUnavailable = errors.New("store: database unavailable")
+	// ErrDuplicateApplication is returned when a candidate applies to the same
+	// job twice (unique index applications_unique).
+	ErrDuplicateApplication = errors.New("store: already applied")
+	// ErrDuplicateCV is returned when a candidate uploads a byte-identical
+	// file twice (unique index cvs_user_checksum_unique).
+	ErrDuplicateCV = errors.New("store: identical file already uploaded")
+	// ErrConflict is returned when a state transition is not allowed.
+	ErrConflict = errors.New("store: conflict")
 )
 
 // Store wraps a pgx connection pool.

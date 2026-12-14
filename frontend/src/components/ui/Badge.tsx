@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { ApplicationStage } from "../../data/demo";
+import type { ApplicationStage } from "../../lib/api";
 import { cn } from "../../lib/cn";
 
 type Tone =

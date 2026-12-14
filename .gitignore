@@ -44,3 +44,6 @@ Thumbs.db
 # --- Logs ---
 *.log
 logs/
+
+# --- Uploaded CV files (user data, never committed) ---
+var/

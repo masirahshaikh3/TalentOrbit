@@ -19,7 +19,7 @@ import ApiStatusPill from "../ui/ApiStatusPill";
 import { Badge } from "../ui/Badge";
 import { cn } from "../../lib/cn";
 import { useAuth } from "../../lib/auth";
-import { candidateProfile, recruiterProfile } from "../../data/demo";
+import { initialsOf } from "../../lib/format";
 
 type Role = "candidate" | "recruiter";
 
@@ -86,17 +86,10 @@ function NavLinks({ role, onNavigate }: { role: Role; onNavigate?: () => void })
   );
 }
 
-function initialsOf(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return "?";
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-}
-
 function SidebarFooter({ role }: { role: Role }) {
   const { user, signOut, pending } = useAuth();
-  const name = user?.full_name ?? (role === "candidate" ? candidateProfile.name : recruiterProfile.name);
-  const sub = user?.email ?? (role === "candidate" ? candidateProfile.headline : recruiterProfile.company);
+  const name = user?.full_name ?? "TalentOrbit";
+  const sub = user?.email ?? WORKSPACE_LABEL[role];
 
   return (
     <div className="mt-auto space-y-3 border-t border-white/8 pt-4">
@@ -132,8 +125,8 @@ export default function DashboardShell({ role }: { role: Role }) {
   const location = useLocation();
   const { user, signOut, pending } = useAuth();
 
-  const displayName = user?.full_name ?? (role === "candidate" ? candidateProfile.name : recruiterProfile.name);
-  const displayInitials = user ? initialsOf(user.full_name) : (role === "candidate" ? candidateProfile.initials : recruiterProfile.initials);
+  const displayName = user?.full_name ?? "TalentOrbit";
+  const displayInitials = initialsOf(displayName);
 
   // Close the mobile drawer whenever navigation happens.
   useEffect(() => {

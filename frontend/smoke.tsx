@@ -52,12 +52,16 @@ const routes: Array<[path: string, expect: string, session: AuthContextValue]> =
   ["/candidate", "Good morning", candidate],
   ["/candidate/applications", "Applications", candidate],
   ["/candidate/jobs", "Recommended jobs", candidate],
-  ["/candidate/jobs/job-stripe-senior-frontend", "Senior Frontend Engineer", candidate],
+  // Under renderToString the fetch effect never runs, so the detail page
+  // must render its loading state instead of crashing on missing data.
+  ["/candidate/jobs/7", "Loading job", candidate],
   ["/candidate/profile", "Profile", candidate],
   ["/recruiter", "Good morning", recruiter],
   ["/recruiter/jobs", "All jobs", recruiter],
   ["/recruiter/candidates", "Talent pool", recruiter],
-  ["/recruiter/pipeline", "Pipeline funnel", recruiter],
+  // The funnel only renders once the API responds, which never happens under
+  // renderToString — the page must instead show its loading state.
+  ["/recruiter/pipeline", "Recruitment pipeline", recruiter],
   ["/does-not-exist", "404", anonymous],
 ];
 

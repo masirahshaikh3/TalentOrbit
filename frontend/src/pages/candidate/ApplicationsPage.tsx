@@ -1,12 +1,13 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowRight, FileText, Inbox } from "lucide-react";
 import { Panel, PanelHeader } from "../../components/ui/Panel";
-import { MatchScore, StageBadge, Badge } from "../../components/ui/Badge";
-import DemoBanner from "../../components/ui/DemoBanner";
+import { Badge, StageBadge } from "../../components/ui/Badge";
 import EmptyState from "../../components/ui/EmptyState";
+import { ErrorBlock, LoadingBlock } from "../../components/ui/AsyncStates";
 import { cn } from "../../lib/cn";
-import { recentApplications, type ApplicationStage } from "../../data/demo";
+import { useAsync } from "../../lib/useAsync";
+import { fetchMyApplications, type ApplicationStage } from "../../lib/api";
 import { formatDate, relativeTime } from "../../lib/format";
 
 type Filter = "all" | ApplicationStage;
@@ -23,15 +24,13 @@ const filters: Array<{ id: Filter; label: string }> = [
 export default function ApplicationsPage() {
   const [filter, setFilter] = useState<Filter>("all");
 
-  const applications = useMemo(
-    () => (filter === "all" ? recentApplications : recentApplications.filter((a) => a.stage === filter)),
+  const { data, error, loading, reload } = useAsync(
+    () => fetchMyApplications(filter === "all" ? undefined : filter),
     [filter],
   );
 
-  const activeCount =
-    filter === "all"
-      ? recentApplications.length
-      : recentApplications.filter((a) => a.stage === filter).length;
+  const applications = data ? data.applications : [];
+  const activeCount = applications.length;
 
   return (
     <div className="space-y-6">
@@ -39,7 +38,9 @@ export default function ApplicationsPage() {
         <div>
           <h1 className="text-2xl font-bold">Applications</h1>
           <p className="mt-1 text-sm text-slate-400">
-            {recentApplications.length} applications tracked in the demo dataset.
+            {data
+              ? `${activeCount} application${activeCount === 1 ? "" : "s"} tracked.`
+              : "Loading your applications…"}
           </p>
         </div>
         <Link to="/candidate/jobs" className="btn-primary">
@@ -48,13 +49,15 @@ export default function ApplicationsPage() {
         </Link>
       </header>
 
-      <DemoBanner note="Application records are sample data; the applications API lands in Phase 3." />
-
       <Panel>
         <PanelHeader
           title="All applications"
           description="Filter by pipeline stage to focus your follow-ups."
-          action={<Badge tone="slate">{activeCount} shown</Badge>}
+          action={
+            <Badge tone="slate">
+              {data ? `${activeCount} shown` : "Loading…"}
+            </Badge>
+          }
         />
 
         <div className="mb-4 flex flex-wrap gap-2" role="group" aria-label="Filter by stage">
@@ -76,15 +79,33 @@ export default function ApplicationsPage() {
           ))}
         </div>
 
-        {applications.length === 0 ? (
+        {loading && !data ? (
+          <LoadingBlock label="Loading applications" />
+        ) : error && !data ? (
+          <ErrorBlock
+            error={error}
+            onRetry={reload}
+            title="We could not load your applications"
+          />
+        ) : applications.length === 0 ? (
           <EmptyState
             icon={<Inbox className="h-5 w-5" aria-hidden="true" />}
-            title="Nothing in this stage"
-            description="No demo applications currently sit in this stage. Pick another filter to keep reviewing."
+            title={filter === "all" ? "No applications yet" : "Nothing in this stage"}
+            description={
+              filter === "all"
+                ? "When you apply to a role it will appear here with its current stage."
+                : "No applications currently sit in this stage. Pick another filter to keep reviewing."
+            }
             action={
-              <button type="button" onClick={() => setFilter("all")} className="btn-ghost">
-                Show all applications
-              </button>
+              filter === "all" ? (
+                <Link to="/candidate/jobs" className="btn-ghost">
+                  Browse jobs
+                </Link>
+              ) : (
+                <button type="button" onClick={() => setFilter("all")} className="btn-ghost">
+                  Show all applications
+                </button>
+              )
             }
           />
         ) : (
@@ -97,7 +118,7 @@ export default function ApplicationsPage() {
                   <th scope="col" className="pb-3 font-semibold">Location</th>
                   <th scope="col" className="pb-3 font-semibold">Applied</th>
                   <th scope="col" className="pb-3 font-semibold">Stage</th>
-                  <th scope="col" className="pb-3 text-right font-semibold">Match</th>
+                  <th scope="col" className="pb-3 text-right font-semibold">CV</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-white/6">
@@ -106,20 +127,18 @@ export default function ApplicationsPage() {
                     <td className="py-3.5">
                       <span className="flex items-center gap-2.5 font-medium text-slate-100">
                         <FileText className="h-4 w-4 text-slate-500" aria-hidden="true" />
-                        {app.company}
+                        {app.job_company}
                       </span>
                     </td>
-                    <td className="py-3.5 text-slate-400">{app.position}</td>
-                    <td className="py-3.5 text-slate-500">{app.location}</td>
-                    <td className="py-3.5 text-slate-500" title={formatDate(app.appliedAt)}>
-                      {relativeTime(app.appliedAt)}
+                    <td className="py-3.5 text-slate-400">{app.job_title}</td>
+                    <td className="py-3.5 text-slate-500">{app.job_location}</td>
+                    <td className="py-3.5 text-slate-500" title={formatDate(app.applied_at)}>
+                      {relativeTime(app.applied_at)}
                     </td>
                     <td className="py-3.5">
-                      <StageBadge stage={app.stage} />
+                      <StageBadge stage={app.status} />
                     </td>
-                    <td className="py-3.5 text-right">
-                      <MatchScore score={app.matchScore} />
-                    </td>
+                    <td className="py-3.5 text-right text-slate-500">{app.cv_name || "—"}</td>
                   </tr>
                 ))}
               </tbody>

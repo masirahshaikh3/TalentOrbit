@@ -3,10 +3,10 @@
 
 .DEFAULT_GOAL := help
 
-.PHONY: help api ai frontend frontend-build install migrate migrate-docker db-up db-down fmt vet test build check typecheck smoke
+.PHONY: help api ai frontend frontend-build install migrate migrate-docker db-up db-down fmt vet test build check typecheck smoke e2e e2e-browser
 
 help: ## Show this help
-	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "\033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 # ---------------------------------------------------------------- backend ----
 api: ## Run the Go API server (http://localhost:8080)
@@ -43,6 +43,15 @@ typecheck: ## TypeScript type-check only
 
 smoke: ## SSR-render every route as a regression check
 	cd frontend && npm run smoke
+
+# ------------------------------------------------------------ live checks ----
+# Both suites need the API running on :8080 (make api); the browser suite also
+# needs the Vite dev server on :5173 (make frontend) and Google Chrome.
+e2e: ## Live API end-to-end suite (76 checks, real PostgreSQL)
+	./scripts/e2e_api.sh
+
+e2e-browser: ## Real-browser end-to-end suite (19 checks, headless Chrome)
+	node scripts/e2e_browser.mjs
 
 # --------------------------------------------------------------- database ----
 # Applies database/migrations/*.up.sql in order using psql against DATABASE_URL.

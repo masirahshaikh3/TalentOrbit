@@ -1,16 +1,19 @@
 # TalentOrbit
 
-**Recruitment & career management platform — Phase 2 (PostgreSQL + real authentication).**
+**Recruitment & career management platform — Phase 3 (profiles, CVs, jobs, applications).**
 
 TalentOrbit serves two audiences: **candidates** who manage profiles, CVs, job searches and
 applications, and **recruiters** who publish jobs, discover candidates and run hiring pipelines.
-Phase 1 laid the production-oriented foundation; Phase 2 adds **PostgreSQL persistence** and a
-**real authentication system** — registration, login, logout, sessions and role-based access —
-with no mock responses and no hard-coded secrets.
+Phase 1 laid the production-oriented foundation; Phase 2 added **PostgreSQL persistence** and a
+**real authentication system**; Phase 3 puts the whole domain on PostgreSQL too — candidate
+profiles, CV upload with text and skill extraction, recruiter job listings, job search,
+applications and the hiring pipeline — with no mock data and no simulated responses anywhere in
+the UI.
 
-> **Status:** Phase 2 — PostgreSQL + authentication are live and tested end to end.
-> Domain APIs (jobs/applications/pipeline) and AI features remain Phase 3 work and are still
-> announced as such in the UI.
+> **Status:** Phase 3 is live end to end: 118 Go tests, type-checked and bundled frontend,
+> 15 SSR route checks, 76 live API checks and 19 real-browser checks all pass.
+> AI-assisted parsing and ranking remain future work — extraction today is deterministic Go
+> behind a pluggable interface.
 
 ---
 
@@ -73,7 +76,9 @@ Design decisions:
 | CSRF | SameSite=Lax **plus** an `Origin` allow-list check | Two independent layers on state-changing requests |
 | Errors | Single JSON envelope `{"error":{code,message,request_id}}` | Machine-readable and traceable |
 | Migrations | Ordered SQL files + `schema_migrations` checksums | Refuses to silently diverge if a applied file changes |
-| Frontend data | Clearly-labelled demo dataset | No simulated API calls; dashboards say so out loud |
+| Frontend data | Every dashboard fetches the Go API (`useAsync` + loading/empty/error states) | No simulated responses; a success state only appears after the server confirms it |
+| CV storage | Files on disk under `UPLOAD_DIR` with server-generated UUID names | The original file name never decides a path, so traversal is impossible |
+| Skill extraction | Text extraction in Go + pluggable `SkillExtractor` (dictionary matcher today) | An AI model can replace the matcher without touching handlers or storage |
 | AI service | FastAPI + Pydantic, stdlib config | Ready for NLP/ML without paid APIs |
 
 ## Repository structure
@@ -85,20 +90,22 @@ TalentOrbit/
 │   └── internal/
 │       ├── auth/                 Argon2id hashing, JWT issue/parse, session cookies
 │       ├── config/               .env loading + validation
-│       ├── handlers/             auth endpoints + health endpoints
+│       ├── cvfiles/              upload directory, UUID file names, owner-checked reads
+│       ├── extract/              PDF/DOCX text extraction (ledongthuc/pdf + stdlib zip)
+│       ├── handlers/             auth, profile, skills, CV, job, application + dashboard endpoints
 │       ├── httpx/                JSON + structured error helpers
 │       ├── migrate/              safe SQL migration runner (checksums, transactions)
 │       ├── server/               router, CORS, CSRF, logging, RequireAuth/RequireRole
-│       ├── store/                pgx pool, users & sessions repositories
-│       └── testutil/             in-memory AuthStore used by the HTTP tests
+│       ├── store/                pgx pool: auth + domain repositories (5 store interfaces)
+│       └── testutil/             in-memory AuthStore + DomainStore used by the HTTP tests
 ├── frontend/                     React 19 + TypeScript + Vite + Tailwind v4
 │   └── src/
-│       ├── components/           ui/, auth/, dashboard/ (shell, sidebar, mobile drawer)
+│       ├── components/           ui/, auth/, dashboard/, profile/, jobs/
 │       ├── pages/                landing, auth, 404, candidate/, recruiter/
-│       ├── data/demo.ts          sample dataset (domain data is still demo)
-│       └── lib/                  api client (credentials:include), auth context, guards
+│       └── lib/                  api client (credentials:include), auth context, useAsync, guards
 ├── ai-service/                   FastAPI service (app/api, app/core, app/schemas, app/services)
-├── database/migrations/          0001_create_users, 0002_create_sessions (+ .down.sql)
+├── scripts/                      live end-to-end suites: e2e_api.sh, e2e_browser.mjs
+├── database/migrations/          0001…0011 (+ .down.sql each)
 ├── docker-compose.yml            optional local PostgreSQL 16
 ├── Makefile                      common tasks (api, ai, frontend, migrate, check…)
 ├── .env.example                  environment template — copy to .env
@@ -235,6 +242,7 @@ Defined in [`.env.example`](.env.example) (no real credentials):
 | `DB_CONN_MAX_LIFETIME` | `1h` | Go API | Max pooled connection age |
 | `DB_CONN_MAX_IDLE_TIME` | `15m` | Go API | Max idle time before recycling |
 | `DB_HEALTH_TIMEOUT` | `2s` | Go API | Readiness ping timeout for `/api/v1/health` |
+| `UPLOAD_DIR` | `var/uploads/cvs` | Go API | Where uploaded CV files are stored (created at startup) |
 | `AI_SERVICE_PORT` | `8000` | AI service | HTTP listen port |
 | `POSTGRES_USER` / `POSTGRES_DB` | `talentorbit` | Docker Compose | Database bootstrap |
 | `POSTGRES_PASSWORD` | *(must be set)* | Docker Compose | Required — Compose fails fast if missing |
@@ -332,6 +340,130 @@ their own workspace, so nobody can browse a dashboard that is not theirs.
 
 The password hash is **never** serialised — `UserView` has no field for it.
 
+### Candidate profile
+
+All candidate routes require the `candidate` role; every query is scoped to the
+caller's `user_id`, so another candidate's rows read as `404 not_found`.
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/candidate/profile` | Profile + experience + education + skills + `cv_count` + `completion` |
+| `PUT` | `/api/v1/candidate/profile` | Create or fully replace the profile row → `200` |
+| `POST` | `/api/v1/candidate/profile/experience` | Append a work-history entry → `201` |
+| `PUT` | `/api/v1/candidate/profile/experience/{id}` | Update one of your entries → `200` |
+| `DELETE` | `/api/v1/candidate/profile/experience/{id}` | Delete one of your entries → `204` |
+| `POST` | `/api/v1/candidate/profile/education` | Append an education entry → `201` |
+| `PUT` | `/api/v1/candidate/profile/education/{id}` | Update one of your entries → `200` |
+| `DELETE` | `/api/v1/candidate/profile/education/{id}` | Delete one of your entries → `204` |
+
+**Response** — `GET /api/v1/candidate/profile`:
+
+```json
+{
+  "profile": { "headline": "Compiler engineer", "summary": "…", "location": "Manchester, UK",
+    "portfolio_url": "", "open_to_work": true, "desired_roles": ["Backend Engineer"],
+    "work_mode": "Remote", "notice_period": "1 month",
+    "salary_min": 70000, "salary_max": 90000, "salary_currency": "GBP",
+    "updated_at": "2026-12-14T05:30:00Z" },
+  "experience": [ { "id": 1, "role": "…", "company": "…", "start_date": "2020-03-01",
+    "end_date": "", "is_current": true, "highlights": ["…"], "sort_order": 1 } ],
+  "education": [ { "id": 1, "institution": "…", "degree": "MSc", "field_of_study": "…" } ],
+  "skills": [ { "id": 3, "name": "Go", "source": "cv", "proficiency": 85 } ],
+  "cv_count": 1,
+  "completion": { "percent": 80, "items": [ { "key": "headline", "label": "Headline", "done": true } ] }
+}
+```
+
+`completion` is computed server-side from the real row counts — it is never a
+client-side guess. `salary_currency` is upper-cased before validation; empty
+strings are stored as `NULL` and read back as `""`.
+
+### Skills
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/candidate/skills` | Your skills → `{ "skills": [...] }` |
+| `POST` | `/api/v1/candidate/skills` | Add a skill (`name`, optional `proficiency` 0–100) → `201` |
+| `PUT` | `/api/v1/candidate/skills/{id}` | Set `proficiency` → `200` |
+| `DELETE` | `/api/v1/candidate/skills/{id}` | Remove it → `204` |
+
+Skills live in a global `skills` taxonomy keyed by `slug = lower(name)`, so
+re-adding a skill (manually or from a CV) is idempotent and keeps the existing
+proficiency (`ON CONFLICT … proficiency = COALESCE(candidate_skills.proficiency, EXCLUDED.proficiency)`).
+`source` is `manual` or `cv`.
+
+### Curriculum vitae
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/candidate/cvs` | Your uploads (no extracted text) → `{ "cvs": [...] }` |
+| `POST` | `/api/v1/candidate/cvs` | `multipart/form-data` field `file` → `201 { cv, extracted_skills }` |
+| `GET` | `/api/v1/candidate/cvs/{id}` | One CV **including** `extracted_text` |
+| `GET` | `/api/v1/candidate/cvs/{id}/download` | Original file, `Content-Disposition: attachment` |
+| `DELETE` | `/api/v1/candidate/cvs/{id}` | Remove the row and the file → `204` |
+
+Uploads accept **PDF and DOCX only** (checked by magic bytes, not the claimed
+type), up to **5 MiB**. The stored name is a generated UUID; the original name
+is kept only for display and the download header. Extraction runs
+synchronously during the upload: text is stored on the `cvs` row and the
+pluggable `SkillExtractor` returns recognised skills, which are attached to the
+candidate (existing proficiency is preserved). Failures are recorded on the row
+(`extraction_status: failed`, `extraction_error`) instead of failing the upload.
+
+### Job board (candidates)
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/candidate/jobs` | Open listings → `{ jobs, total, limit, offset }` |
+| `GET` | `/api/v1/candidate/jobs/{id}` | One listing + `has_applied` + `match_score` |
+| `POST` | `/api/v1/candidate/jobs/{id}/apply` | `{ cv_id?, cover_note }` → `201 { application }` |
+| `GET` | `/api/v1/candidate/applications` | Your applications, optional `?status=` |
+| `GET` | `/api/v1/candidate/dashboard` | `completion`, `counts`, `recent_applications`, `recommended_jobs` |
+
+Search parameters on `GET /api/v1/candidate/jobs`:
+
+| Param | Meaning |
+| --- | --- |
+| `query` | Keyword over title, company, description and requirements |
+| `location` | Location substring |
+| `work_mode` | `Remote` \| `Hybrid` \| `On-site` |
+| `employment_type` | `Full-time` \| `Part-time` \| `Contract` \| `Internship` |
+| `experience` | `Junior` \| `Mid` \| `Senior` \| `Lead` |
+| `skills` | Comma-separated skill names (AND semantics) |
+| `limit` / `offset` | Paging (default 20, max 100) |
+
+`match_score` is the real overlap between the candidate's skills and the
+listing's required skills, in percent — `null` when the listing names no
+skills. Applying twice → `409 already_applied`; applying to a closed listing →
+`409 job_closed`; another candidate's `cv_id` → `404`.
+
+### Recruiter jobs & pipeline
+
+| Method | Path | Description |
+| --- | --- | --- |
+| `GET` | `/api/v1/recruiter/jobs` | Your listings, optional `?status=` |
+| `POST` | `/api/v1/recruiter/jobs` | Create a **draft** listing → `201` |
+| `GET` | `/api/v1/recruiter/jobs/{id}` | One of your listings |
+| `PUT` | `/api/v1/recruiter/jobs/{id}` | Replace the listing → `200` |
+| `POST` | `/api/v1/recruiter/jobs/{id}/publish` | `draft`/`closed` → `open`, stamps `published_at` |
+| `POST` | `/api/v1/recruiter/jobs/{id}/close` | `open` → `closed` (stays visible to you) |
+| `GET` | `/api/v1/recruiter/jobs/{id}/applications` | Applications for one listing |
+| `GET` | `/api/v1/recruiter/applications` | All your applications, `?status=&job_id=&query=&limit=` |
+| `PATCH` | `/api/v1/recruiter/applications/{id}` | `{ status }` → `200` + activity event |
+| `GET` | `/api/v1/recruiter/candidates` | Talent pool, `?query=` over name/email/title/skill |
+| `GET` | `/api/v1/recruiter/pipeline` | `{ stages: [{stage,count,conversion}], total }` |
+| `GET` | `/api/v1/recruiter/dashboard` | `counts`, `stages`, `recent_applicants`, `recent_activity`, `latest_jobs` |
+
+Job input: `company`, `title`, `description`, `requirements[]`, `location`,
+`work_mode`, `employment_type`, `experience_level`, `salary_min/max/currency`,
+`skills[]`. Unknown enum values are a `400 validation_failed` with per-field
+messages. **Ownership is part of every query**: a listing or application that
+belongs to someone else is `404 not_found`, and the opposite role is `403`.
+
+Stage transitions are append-only in `application_events`, so `recent_activity`
+and the stage conversions are computed from real history; re-sending the same
+status is a no-op and writes no event.
+
 ### Errors
 
 ```json
@@ -347,6 +479,13 @@ The password hash is **never** serialised — `UserView` has no field for it.
 | `token_expired` | 401 | Access token expired — the client may refresh and retry |
 | `session_expired` | 401 | Refresh token missing, expired or revoked |
 | `email_taken` | 409 | Email already registered (case-insensitive) |
+| `already_applied` | 409 | The candidate already applied to this listing |
+| `duplicate_file` | 409 | Identical CV bytes are already on file for this account |
+| `job_closed` | 409 | The listing is no longer accepting applications |
+| `unsupported_type` | 415 | Upload is not a PDF or DOCX (magic-byte check) |
+| `file_too_large` | 413 | Upload exceeds the 5 MiB document limit |
+| `invalid_upload` | 400 | Multipart body missing/unreadable, or no text could be extracted |
+| `too_many_skills` | 409 | More skills than one document may contribute |
 | `forbidden` | 403 | Signed in, but the role cannot access this resource |
 | `csrf_failed` | 403 | Missing or disallowed `Origin` on a state-changing request |
 | `not_found` / `method_not_allowed` | 404 / 405 | Routing errors |
@@ -375,7 +514,27 @@ AI service endpoints: `GET /health`, `GET /api/v1/health`, interactive docs at `
   - `id` (random 128-bit session id), `user_id` → `users(id) ON DELETE CASCADE`
   - `refresh_token_hash` — SHA-256 of the refresh token, **never the token itself**
   - `expires_at`, `created_at`, `user_agent`, indexes on `user_id` and `expires_at`
-- Roll back with the matching `.down.sql` (manual, destructive).
+
+Phase 3 domain schema (auth tables untouched):
+
+| Migration | Tables | Notes |
+| --- | --- | --- |
+| `0003_candidate_profiles` | `candidate_profiles` | one row per candidate; salary-range and work-mode checks; `updated_at` trigger |
+| `0004_profile_experience` | `profile_experience` | date order + `is_current ⇒ end_date IS NULL` checks |
+| `0005_profile_education` | `profile_education` | date order check, `sort_order` |
+| `0006_skills` | `skills`, `candidate_skills` | global taxonomy (`slug` unique) + per-candidate assignment with `source` and 0–100 `proficiency` |
+| `0007_cvs` | `cvs` | `user_id`, `stored_path`, `checksum_sha256` (**unique per user** → duplicate detection), extraction fields |
+| `0008_jobs` | `jobs`, `job_skills` | ownership (`owner_user_id`), enum checks, `published_at` only once published, six board indexes |
+| `0009_applications` | `applications` | `UNIQUE (job_id, candidate_id)` is the duplicate-apply guard; `cv_id … ON DELETE SET NULL` |
+| `0010_application_events` | `application_events` | append-only history behind the activity feed and stage conversions |
+| `0011_widen_cv_mime_type` | — | widens `cvs.mime_type` for full-length DOCX types |
+
+- Every domain table carries `created_at`/`updated_at` (trigger-maintained where
+  mutated), foreign keys with explicit `ON DELETE` behaviour and the indexes its
+  queries actually use.
+- Roll back with the matching `.down.sql` (manual, destructive). The whole Phase 3
+  set was verified reversible: after running every `.down.sql` the domain tables
+  are gone and `0001`/`0002` remain intact.
 
 ### Schema at a glance
 
@@ -392,6 +551,34 @@ email_verified BOOLEAN
 is_active     BOOLEAN
 last_login_at TIMESTAMPTZ
 created_at / updated_at
+```
+
+```
+candidate_profiles          profile_experience / profile_education
+─────────────────           ───────────────────────────────────────
+user_id      PK → users     id, user_id → users (CASCADE), sort_order
+headline     VARCHAR(140)    role/company/institution/degree  NOT NULL
+summary      TEXT            start_date DATE, end_date DATE (nullable)
+location     TEXT            is_current, highlights TEXT[]
+open_to_work BOOLEAN         CHECK (end_date IS NULL OR end_date >= start_date)
+desired_roles TEXT[]         updated_at trigger
+work_mode / notice_period / salary_min / salary_max / salary_currency
+
+skills / candidate_skills   cvs
+──────────────────────      ───
+name, slug UNIQUE           id, user_id → users
+proficiency 0–100 NULL       original_name, stored_path (UUID), mime_type
+source manual|cv             checksum_sha256 UNIQUE (user_id, checksum)
+                             extraction_status, extraction_error, extracted_text
+
+jobs / job_skills           applications / application_events
+───────────────             ──────────────────────────────────
+owner_user_id → users       job_id → jobs, candidate_id → users
+company/title/description   cv_id → cvs ON DELETE SET NULL
+work_mode/employment_type/  status ∈ applied|screening|interview|offer|rejected
+  experience_level CHECKs   UNIQUE (job_id, candidate_id)
+status draft|open|closed    kind ∈ applied|status_changed
+published_at (once live)    from_status NULL-able, to_status NOT NULL
 ```
 
 ## Commands cheat sheet
@@ -419,26 +606,47 @@ cd ai-service && .venv/bin/python -m pytest -q
 make migrate                # psql against DATABASE_URL (no Docker)
 make migrate-docker         # through docker compose
 make db-up / db-down
+
+# Live end-to-end (API must be running; see scripts/ for details)
+./scripts/e2e_api.sh        # 76 curl checks against real PostgreSQL
+node scripts/e2e_browser.mjs # 19 headless-Chrome checks through the real UI
 ```
 
 ## Tests & verification
 
 | Area | Command | Result |
 | --- | --- | --- |
-| Go — auth primitives (Argon2id, JWT, cookies) | `go test ./backend/internal/auth/` | ✅ pass |
-| Go — HTTP auth flow (register, login, logout, refresh, guards, CSRF, CORS) | `go test ./backend/internal/server/` | ✅ **40 tests** pass |
+| Go — auth primitives (Argon2id, JWT, cookies) | `go test ./backend/internal/auth/` | ✅ 16 tests pass |
+| Go — CV file storage (paths, magic bytes, limits) | `go test ./backend/internal/cvfiles/` | ✅ 6 tests pass |
+| Go — text extraction (PDF, DOCX, edge cases) | `go test ./backend/internal/extract/` | ✅ 19 tests pass |
+| Go — HTTP layer (auth flow, profile, skills, CV, jobs, applications, ownership, CSRF, CORS) | `go test ./backend/internal/server/` | ✅ **77 tests** pass |
 | Go static analysis | `go vet ./...` | ✅ clean |
 | Go formatting | `gofmt -l ./backend` | ✅ no files listed |
 | Frontend type-check | `npm run typecheck` | ✅ clean |
 | Frontend production build | `npm run build` (tsc + vite) | ✅ pass |
 | Frontend route + guard smoke test | `npm run smoke` | ✅ 15 checks pass |
-| Python tests (health, root, 404, config) | `python -m pytest -q` | ✅ 5 passed |
-| **Live end-to-end against real PostgreSQL** | curl register → login → me → role → logout | ✅ all steps pass |
-| **Real-browser end-to-end (headless Chrome)** | 24 checks: registration, confirm-password validation, HttpOnly/SameSite cookies, reload persistence, role redirects, sign-out cookie clearing, wrong-password error, duplicate-email 409 | ✅ all pass |
+| Python tests (health, root, 404, config) | `ai-service/.venv/bin/python -m pytest -q` | ✅ 5 passed |
+| **Live API end-to-end (real PostgreSQL)** | `./scripts/e2e_api.sh` | ✅ **76 checks** pass |
+| **Real-browser end-to-end (headless Chrome)** | `node scripts/e2e_browser.mjs` | ✅ **19 checks** pass |
 
-The Go HTTP tests run against an **in-memory `AuthStore`** so the real handlers, middleware,
-cookies and JWTs are exercised without a database; the SQL layer is verified separately by
-the live end-to-end run above.
+**118 Go test cases** in total. The Go HTTP tests run against **in-memory
+`AuthStore` and `DomainStore` doubles**, so the real handlers, middleware,
+cookies, JWTs, validation and routing are exercised without a database; the SQL
+layer itself is verified by the two live suites, which cover role permissions
+(recruiter/candidate cross-access → `403`), data ownership (foreign ids → `404`),
+duplicate guards, upload validation, search filters and status transitions.
+
+The live suites expect a running, migrated API:
+
+```bash
+make api                                    # terminal 1
+psql "$DATABASE_URL" -c "TRUNCATE users, sessions, jobs, applications, cvs,
+  skills, candidate_skills, job_skills, profile_experience, profile_education,
+  candidate_profiles, application_events CASCADE;"   # clean board for count assertions
+./scripts/e2e_api.sh                        # terminal 2
+make frontend                               # terminal 3 (dev server on :5173)
+node scripts/e2e_browser.mjs
+```
 
 ## Security notes
 
@@ -464,11 +672,16 @@ the live end-to-end run above.
 
 ## Roadmap
 
-**Phase 3 (not started):** jobs / applications / pipeline domain APIs · AI CV parsing and
-skill extraction · job matching and skill-gap analysis · recruitment analytics · workflow
-automation.
+**Phase 3 (done):** candidate profiles with completion tracking · CV upload (PDF/DOCX,
+magic-byte validated, 5 MiB, UUID-named files) with text and skill extraction · recruiter job
+listings (create/edit/publish/close) · keyword + filter job search with skill-overlap scoring ·
+applications with duplicate and closed-job guards · pipeline, talent pool and both dashboards ·
+reversible migrations `0003`–`0011`.
+
+**Next:** AI-assisted parsing and ranking (swap the dictionary `SkillExtractor` for a model) ·
+recruitment analytics · workflow automation · email notifications.
 
 ---
 
-*Phase 2 — PostgreSQL + authentication · MIT-ready structure · built with React, Go,
+*Phase 3 — profiles, CVs, jobs and applications · MIT-ready structure · built with React, Go,
 FastAPI and PostgreSQL.*

@@ -51,23 +51,25 @@ const features = [
 
 const phases = [
   {
-    label: "Phases 1–2 · live",
+    label: "Phases 1–3 · live",
     tone: "emerald" as const,
     items: [
       "Monorepo: frontend, Go API, Python AI service, migrations",
       "PostgreSQL persistence with a pooled connection and safe migrations",
       "Register, sign in and sign out with Argon2id password hashing",
       "Short-lived JWT sessions, refresh rotation and role-based access",
+      "Candidate profiles, CV upload with text and skill extraction",
+      "Recruiter job listings, job search, applications and the pipeline",
     ],
   },
   {
-    label: "Phase 3 · next",
+    label: "Next",
     tone: "violet" as const,
     items: [
-      "Job, application and pipeline domain APIs",
-      "AI CV parsing and skill extraction",
-      "Job matching and skill-gap analysis",
+      "AI-assisted CV parsing and skill extraction",
+      "AI job matching and skill-gap analysis",
       "Recruitment analytics and workflow automation",
+      "Email notifications and offer management",
     ],
   },
 ];
@@ -287,7 +289,7 @@ export default function LandingPage() {
           <SectionHeading
             eyebrow="Honest scope"
             title="What exists today, and what comes next"
-            body="Authentication and PostgreSQL are live. AI features and the domain APIs are deliberately not stubbed out — they simply are not here yet."
+            body="Authentication, PostgreSQL and the full hiring domain are live. AI-assisted parsing and ranking are deliberately not stubbed out — they simply are not here yet."
           />
           <div className="grid gap-5 md:grid-cols-2">
             {phases.map((phase) => (
@@ -344,9 +346,9 @@ export default function LandingPage() {
           <div className="max-w-sm">
             <Logo />
             <p className="mt-3 text-sm leading-relaxed text-slate-500">
-              Recruitment and career management platform. Phase 2 adds PostgreSQL persistence and
-              real authentication on top of the Phase 1 foundation: React frontend, Go API,
-              FastAPI service.
+              Recruitment and career management platform. Profiles, CVs, job listings,
+              applications and the hiring pipeline are backed by PostgreSQL on top of the React
+              frontend, Go API and FastAPI service.
             </p>
           </div>
           <div className="grid grid-cols-2 gap-8 text-sm">
@@ -373,7 +375,7 @@ export default function LandingPage() {
           </div>
         </div>
         <div className="mx-auto mt-8 flex max-w-6xl flex-col gap-2 border-t border-white/6 px-4 pt-6 text-xs text-slate-600 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-          <p>© {new Date().getFullYear()} TalentOrbit — Phase 2 · PostgreSQL + authentication.</p>
+          <p>© {new Date().getFullYear()} TalentOrbit — profiles, CVs, jobs and applications.</p>
           <p className="flex items-center gap-1.5">
             <FileText className="h-3.5 w-3.5" aria-hidden="true" />
             Built with React, Go, FastAPI and PostgreSQL

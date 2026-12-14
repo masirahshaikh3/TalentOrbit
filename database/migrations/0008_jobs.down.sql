@@ -1,0 +1,3 @@
+DROP TRIGGER IF EXISTS jobs_touch ON jobs;
+DROP TABLE IF EXISTS job_skills;
+DROP TABLE IF EXISTS jobs;

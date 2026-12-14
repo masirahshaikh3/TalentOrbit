@@ -38,12 +38,12 @@ export default function AuthShell({
 
         <div className="relative mt-auto max-w-md">
           <h1 className="text-3xl font-bold leading-tight">
-            Welcome to the TalentOrbit <span className="text-orbit-400">foundation</span>
+            Welcome to <span className="text-orbit-400">TalentOrbit</span>
           </h1>
           <p className="mt-3 text-sm leading-relaxed text-slate-400">
-            Phase 2 ships real authentication on top of the foundation: accounts are stored in
-            PostgreSQL, passwords are hashed with Argon2id, and sessions live in HttpOnly cookies
-            the API can revoke.
+            Accounts live in PostgreSQL, passwords are hashed with Argon2id, sessions sit in
+            HttpOnly cookies the API can revoke, and your profile, CVs and applications are
+            stored alongside them.
           </p>
           <ul className="mt-6 space-y-3">
             {points.map((point) => (

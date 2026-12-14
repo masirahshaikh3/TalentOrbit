@@ -13,6 +13,7 @@ import (
 
 	"talentorbit/backend/internal/auth"
 	"talentorbit/backend/internal/config"
+	"talentorbit/backend/internal/cvfiles"
 	"talentorbit/backend/internal/migrate"
 	"talentorbit/backend/internal/server"
 	"talentorbit/backend/internal/store"
@@ -61,11 +62,20 @@ func main() {
 	// ------------------------------------------------------- authentication --
 	tokens := auth.NewManager(cfg.JWTSecret, cfg.AccessTokenTTL, cfg.RefreshTokenTTL)
 
+	// ------------------------------------------------------------- uploads --
+	files, err := cvfiles.New(cfg.UploadDir)
+	if err != nil {
+		logger.Error("upload directory unavailable", slog.String("error", err.Error()))
+		os.Exit(1)
+	}
+
 	handler := server.NewRouter(server.RouterOptions{
 		Config:   cfg,
 		Logger:   logger,
 		Version:  version,
 		Store:    db,
+		Domain:   db,
+		Files:    files,
 		Tokens:   tokens,
 		Database: db,
 	})

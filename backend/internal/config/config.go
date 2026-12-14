@@ -69,6 +69,8 @@ type Config struct {
 	AutoMigrate bool
 	// MigrationsDir is where the SQL migration files live.
 	MigrationsDir string
+	// UploadDir is where uploaded CVs are stored on disk.
+	UploadDir string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -102,6 +104,7 @@ func Load() (Config, error) {
 
 		AutoMigrate:   true,
 		MigrationsDir: strings.TrimSpace(getenv("MIGRATIONS_DIR", filepath.Join("database", "migrations"))),
+		UploadDir:     strings.TrimSpace(getenv("UPLOAD_DIR", filepath.Join("var", "uploads", "cvs"))),
 	}
 
 	if err := validatePort(cfg.Port); err != nil {
@@ -167,6 +170,9 @@ func Load() (Config, error) {
 	}
 	if cfg.MigrationsDir == "" {
 		return Config{}, fmt.Errorf("MIGRATIONS_DIR must not be empty")
+	}
+	if cfg.UploadDir == "" {
+		return Config{}, fmt.Errorf("UPLOAD_DIR must not be empty")
 	}
 
 	return cfg, nil

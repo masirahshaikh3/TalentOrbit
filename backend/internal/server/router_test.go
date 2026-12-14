@@ -2,9 +2,11 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +14,8 @@ import (
 
 	"talentorbit/backend/internal/auth"
 	"talentorbit/backend/internal/config"
+	"talentorbit/backend/internal/cvfiles"
+	"talentorbit/backend/internal/store"
 	"talentorbit/backend/internal/testutil"
 )
 
@@ -26,6 +30,8 @@ type testEnv struct {
 	t      *testing.T
 	router http.Handler
 	mem    *testutil.MemStore
+	domain *testutil.MemDomain
+	files  *cvfiles.Store
 	tokens *auth.Manager
 }
 
@@ -33,6 +39,20 @@ func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
 
 	mem := testutil.NewMemStore()
+	domain := testutil.NewMemDomain()
+	// Joined responses (candidate names, owner names) resolve through the user
+	// table, which lives in MemStore.
+	domain.SetUserLookup(func(id int64) (store.User, bool) {
+		user, err := mem.GetUserByID(context.Background(), id)
+		return user, err == nil
+	})
+	// Real files in a throwaway directory: uploads then exercise genuine text
+	// extraction instead of a stub.
+	files, err := cvfiles.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("create upload dir: %v", err)
+	}
+
 	tokens := auth.NewManager([]byte(testJWTSecret), 15*time.Minute, 24*time.Hour)
 	cfg := config.Config{
 		Port:               "8080",
@@ -44,12 +64,16 @@ func newTestEnv(t *testing.T) *testEnv {
 	return &testEnv{
 		t:      t,
 		mem:    mem,
+		domain: domain,
+		files:  files,
 		tokens: tokens,
 		router: NewRouter(RouterOptions{
 			Config:  cfg,
 			Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
 			Version: "test",
 			Store:   mem,
+			Domain:  domain,
+			Files:   files,
 			Tokens:  tokens,
 		}),
 	}
@@ -91,6 +115,46 @@ func (e *testEnv) do(method, target string, body any, headers map[string]string)
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
 	return rec
+}
+
+// doMultipart performs a multipart/form-data request with the allowed Origin
+// and the supplied session cookies, the way a browser would upload a file.
+func (e *testEnv) doMultipart(method, target string, cookies []*http.Cookie,
+	field, filename string, content []byte) *httptest.ResponseRecorder {
+	e.t.Helper()
+
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile(field, filename)
+	if err != nil {
+		e.t.Fatalf("create multipart field: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		e.t.Fatalf("write multipart field: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		e.t.Fatalf("close multipart writer: %v", err)
+	}
+
+	req := httptest.NewRequest(method, target, &body)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.Header.Set("Origin", testOrigin)
+	if cookies != nil {
+		req.Header.Set("Cookie", cookieHeader(cookies))
+	}
+
+	rec := httptest.NewRecorder()
+	e.router.ServeHTTP(rec, req)
+	return rec
+}
+
+// cookieHeader joins cookies into a single Cookie header value.
+func cookieHeader(cs []*http.Cookie) string {
+	parts := make([]string, 0, len(cs))
+	for _, c := range cs {
+		parts = append(parts, c.Name+"="+c.Value)
+	}
+	return joinStrings(parts, "; ")
 }
 
 // sessionCookies extracts the session cookies from a response so follow-up
