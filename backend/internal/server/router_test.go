@@ -50,6 +50,21 @@ func newTestEnv(t *testing.T) *testEnv {
 // example — without touching the shared defaults above.
 func newTestEnvWithConfig(t *testing.T, cfg config.Config) *testEnv {
 	t.Helper()
+	return newTestEnvDetailed(t, cfg, slog.New(slog.NewTextHandler(io.Discard, nil)), nil)
+}
+
+// newTestEnvDetailed builds the router with an explicit logger and, when
+// storeFor is non-nil, a replacement auth store. That lets a test capture the
+// structured authentication logs or inject store failures (a lookup outage,
+// a vanished user) without touching the shared defaults above. The shared
+// MemStore is always created so tests can still seed and revoke sessions.
+func newTestEnvDetailed(
+	t *testing.T,
+	cfg config.Config,
+	logger *slog.Logger,
+	storeFor func(*testutil.MemStore) store.AuthStore,
+) *testEnv {
+	t.Helper()
 
 	mem := testutil.NewMemStore()
 	domain := testutil.NewMemDomain()
@@ -66,6 +81,11 @@ func newTestEnvWithConfig(t *testing.T, cfg config.Config) *testEnv {
 		t.Fatalf("create upload dir: %v", err)
 	}
 
+	var authStore store.AuthStore = mem
+	if storeFor != nil {
+		authStore = storeFor(mem)
+	}
+
 	tokens := auth.NewManager([]byte(testJWTSecret), 15*time.Minute, 24*time.Hour)
 
 	return &testEnv{
@@ -76,9 +96,9 @@ func newTestEnvWithConfig(t *testing.T, cfg config.Config) *testEnv {
 		tokens: tokens,
 		router: NewRouter(RouterOptions{
 			Config:  cfg,
-			Logger:  slog.New(slog.NewTextHandler(io.Discard, nil)),
+			Logger:  logger,
 			Version: "test",
-			Store:   mem,
+			Store:   authStore,
 			Domain:  domain,
 			Files:   files,
 			Tokens:  tokens,
