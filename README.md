@@ -72,8 +72,8 @@ Design decisions:
 | Passwords | **Argon2id** (`x/crypto/argon2`), PHC strings | Memory-hard, winner of the Password Hashing Competition |
 | Tokens | Short-lived access JWT (15 m) + rotating refresh JWT (7 d) | Limits the blast radius of a leaked token |
 | Session storage | `sessions` table storing the **SHA-256** of the refresh token | Real server-side revocation; a DB leak is not replayable |
-| Transport | `HttpOnly; SameSite=Lax` cookies (Secure in production) | Tokens invisible to JavaScript, not sent cross-site |
-| CSRF | SameSite=Lax **plus** an `Origin` allow-list check | Two independent layers on state-changing requests |
+| Transport | `HttpOnly` cookies — `SameSite=None; Secure` in production, `SameSite=Lax` in development | Tokens invisible to JavaScript; still sent to a separately hosted frontend |
+| CSRF | Required, allow-listed `Origin` check (+ `SameSite=Lax` in development) | Forged state-changing requests are rejected before they reach a handler |
 | Errors | Single JSON envelope `{"error":{code,message,request_id}}` | Machine-readable and traceable |
 | Migrations | Ordered SQL files + `schema_migrations` checksums | Refuses to silently diverge if a applied file changes |
 | Frontend data | Every dashboard fetches the Go API (`useAsync` + loading/empty/error states) | No simulated responses; a success state only appears after the server confirms it |
@@ -255,8 +255,15 @@ Defined in [`.env.example`](.env.example) (no real credentials):
 
 1. **Register / login** → the API hashes the password with Argon2id, creates a `sessions`
    row, and returns the user plus **two cookies**:
-   - `to_access` — a 15-minute HS256 JWT, `Path=/`, `HttpOnly`, `SameSite=Lax`
-   - `to_refresh` — a 7-day JWT, `Path=/api/v1/auth`, `HttpOnly`, `SameSite=Lax`
+   - `to_access` — a 15-minute HS256 JWT, `Path=/`, `HttpOnly`, `SameSite=None; Secure`
+   - `to_refresh` — a 7-day JWT, `Path=/api/v1/auth`, `HttpOnly`, `SameSite=None; Secure`
+
+   Production cookies use `SameSite=None; Secure` so a frontend on another origin
+   (`https://…-frontend.onrender.com` → `https://…-api.onrender.com`) still attaches them to
+   every `fetch` — with `SameSite=Lax` the browser would only send them on top-level
+   navigations and an authenticated `GET /auth/me` would arrive cookie-less and answer `401`.
+   Local development keeps `SameSite=Lax`, where `localhost:5173` → `localhost:8080` is
+   same-site and browsers reject `SameSite=None` without `Secure`.
 2. **Every request** carries `credentials: "include"`. The middleware parses the access
    cookie, then checks the **`sessions` row still exists** — so logout revokes access
    immediately, before the token would otherwise expire.
@@ -286,7 +293,9 @@ their own workspace, so nobody can browse a dashboard that is not theirs.
 - Every state-changing request (POST/PUT/PATCH/DELETE) must carry an `Origin` header that is
   on `CORS_ALLOWED_ORIGINS`, otherwise it is refused with `403 csrf_failed` before reaching
   a handler. Browsers always send `Origin` on these requests; a cross-site page cannot forge
-  it. `SameSite=Lax` cookies provide a second, independent layer.
+  it. Because production cookies are `SameSite=None; Secure` (required for cross-origin
+  requests to carry them at all), this allow-list is the primary CSRF layer in production;
+  development cookies keep `SameSite=Lax` as a second, independent layer.
 
 ## API reference
 
@@ -661,10 +670,13 @@ node scripts/e2e_browser.mjs
   on every request — logout is immediate, not "eventually".
 - Only the SHA-256 of the refresh token is persisted; a database leak cannot be replayed as
   a live session. Refresh-token reuse revokes the session outright.
-- Session cookies are `HttpOnly` (invisible to `document.cookie`) and `SameSite=Lax`
-  (`Secure` is forced when `APP_ENV=production`).
-- CSRF: `SameSite=Lax` **plus** a required, allow-listed `Origin` on every state-changing
-  request. CORS echoes the exact origin and never uses `*` alongside credentials.
+- Session cookies are `HttpOnly` (invisible to `document.cookie`) and follow the configured
+  cookie policy: `SameSite=None; Secure` when `APP_ENV=production` (or `COOKIE_SECURE=true`),
+  `SameSite=Lax` otherwise — so a separately hosted frontend can authenticate its `fetch`
+  calls while local development keeps the stricter attribute.
+- CSRF: a required, allow-listed `Origin` on every state-changing request — the primary
+  defence in production, where cookies must be `SameSite=None`. CORS echoes the exact origin
+  and never uses `*` alongside credentials.
 - Request bodies are size-limited (1 MiB) and unknown JSON fields are rejected.
 - Passwords must be at least 8 characters with a letter and a digit (policy shared by the
   frontend validation messages and the backend).

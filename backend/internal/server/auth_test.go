@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"talentorbit/backend/internal/auth"
+	"talentorbit/backend/internal/config"
 	"talentorbit/backend/internal/store"
 	"talentorbit/backend/internal/testutil"
 )
@@ -113,6 +114,91 @@ func TestRegisterCandidateSucceedsAndStartsSession(t *testing.T) {
 	}
 	if names[auth.RefreshTokenCookie] == nil {
 		t.Fatalf("missing %s cookie", auth.RefreshTokenCookie)
+	}
+}
+
+// Production session cookies must be `SameSite=None; Secure` so a frontend
+// hosted on a different origin (talentorbit-frontend.onrender.com calling
+// talentorbit-api-new.onrender.com) still attaches them to fetch/XHR. With
+// SameSite=Lax the browser would only send them on top-level navigations, so
+// the follow-up GET /auth/me would arrive cookie-less and answer 401 even
+// though login returned 200.
+func TestProductionSessionCookiesAreCrossSiteCapable(t *testing.T) {
+	const frontendOrigin = "https://talentorbit-frontend.onrender.com"
+	env := newTestEnvWithConfig(t, config.Config{
+		Port:               "8080",
+		AppEnv:             "production",
+		CORSAllowedOrigins: []string{frontendOrigin},
+		CookieSecure:       true,
+	})
+	headers := map[string]string{"Origin": frontendOrigin}
+
+	rec := env.do(http.MethodPost, "/api/v1/auth/register", candidateRegistration("cross"), headers)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("register status = %d, want %d (body: %s)", rec.Code, http.StatusCreated, rec.Body.String())
+	}
+
+	cookies := sessionCookies(rec)
+	byName := map[string]*http.Cookie{}
+	for _, c := range cookies {
+		byName[c.Name] = c
+	}
+
+	wantPaths := map[string]string{
+		auth.AccessTokenCookie:  "/",
+		auth.RefreshTokenCookie: auth.RefreshCookiePath,
+	}
+	for name, wantPath := range wantPaths {
+		c, ok := byName[name]
+		if !ok {
+			t.Fatalf("missing %s cookie", name)
+		}
+		if c.SameSite != http.SameSiteNoneMode {
+			t.Errorf("%s SameSite = %v, want None so cross-origin requests carry it", name, c.SameSite)
+		}
+		if !c.Secure {
+			t.Errorf("%s must be Secure (required alongside SameSite=None)", name)
+		}
+		if !c.HttpOnly {
+			t.Errorf("%s must stay HttpOnly", name)
+		}
+		if c.Value == "" {
+			t.Errorf("%s must carry a token", name)
+		}
+		if c.Path != wantPath {
+			t.Errorf("%s Path = %q, want %q", name, c.Path, wantPath)
+		}
+		if c.MaxAge <= 0 {
+			t.Errorf("%s MaxAge = %d, want a positive lifetime", name, c.MaxAge)
+		}
+	}
+
+	// The authenticated GET the frontend performs right after login must work.
+	if me := env.do(http.MethodGet, "/api/v1/auth/me", nil, withCookies(headers, cookies)); me.Code != http.StatusOK {
+		t.Fatalf("GET /auth/me with session cookies = %d, want 200 (body: %s)", me.Code, me.Body.String())
+	}
+
+	// Sign-out must clear the cookies under the same policy, otherwise the
+	// browser drops the replacement and keeps the stale session cookie.
+	out := env.do(http.MethodPost, "/api/v1/auth/logout", nil, withCookies(headers, cookies))
+	if out.Code != http.StatusNoContent {
+		t.Fatalf("logout status = %d, want %d", out.Code, http.StatusNoContent)
+	}
+	cleared := 0
+	for _, c := range sessionCookies(out) {
+		if c.MaxAge >= 0 && c.Value != "" {
+			continue
+		}
+		cleared++
+		if c.SameSite != http.SameSiteNoneMode {
+			t.Errorf("cleared %s SameSite = %v, want None", c.Name, c.SameSite)
+		}
+		if !c.Secure {
+			t.Errorf("cleared %s must be Secure", c.Name)
+		}
+	}
+	if cleared != len(wantPaths) {
+		t.Errorf("cleared %d cookies, want %d", cleared, len(wantPaths))
 	}
 }
 

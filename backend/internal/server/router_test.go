@@ -37,6 +37,19 @@ type testEnv struct {
 
 func newTestEnv(t *testing.T) *testEnv {
 	t.Helper()
+	return newTestEnvWithConfig(t, config.Config{
+		Port:               "8080",
+		AppEnv:             "test",
+		CORSAllowedOrigins: []string{testOrigin},
+		CookieSecure:       false,
+	})
+}
+
+// newTestEnvWithConfig wires the router with an explicit configuration so a
+// test can exercise a different environment — production cookie policy, for
+// example — without touching the shared defaults above.
+func newTestEnvWithConfig(t *testing.T, cfg config.Config) *testEnv {
+	t.Helper()
 
 	mem := testutil.NewMemStore()
 	domain := testutil.NewMemDomain()
@@ -54,12 +67,6 @@ func newTestEnv(t *testing.T) *testEnv {
 	}
 
 	tokens := auth.NewManager([]byte(testJWTSecret), 15*time.Minute, 24*time.Hour)
-	cfg := config.Config{
-		Port:               "8080",
-		AppEnv:             "test",
-		CORSAllowedOrigins: []string{testOrigin},
-		CookieSecure:       false,
-	}
 
 	return &testEnv{
 		t:      t,

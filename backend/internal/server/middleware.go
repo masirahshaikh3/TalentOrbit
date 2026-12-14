@@ -171,11 +171,15 @@ var safeMethods = map[string]bool{
 
 // withCSRF protects the cookie-based API against cross-site request forgery.
 //
-// Session cookies are SameSite=Lax, which already blocks cross-site POSTs, and
-// this check adds an independent layer: every state-changing request must
+// This check is the primary CSRF layer: every state-changing request must
 // carry an Origin header that is on the configured allow-list. Browsers always
 // send Origin on cross-origin and same-origin POSTs, while a cross-site page
 // cannot forge it, so forged requests are rejected before reaching a handler.
+// That matters because production session cookies are `SameSite=None; Secure`
+// (required for a separately hosted frontend to send them at all), which means
+// the browser will attach them to cross-site state-changing requests — the
+// Origin allow-list is what rejects those. SameSite=Lax on local development
+// cookies remains a second, independent layer there.
 func withCSRF(cfg config.Config, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if safeMethods[r.Method] {
