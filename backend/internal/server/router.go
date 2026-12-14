@@ -171,7 +171,23 @@ func NewRouter(opts RouterOptions) http.Handler {
 	protected(http.MethodGet, "/api/v1/recruiter/dashboard",
 		recruiterRole, http.HandlerFunc(recruiter.RecruiterDashboard))
 
-	mux.HandleFunc("/", notFound)
+	// Optional same-origin app shell: when STATIC_DIR points at the built
+	// frontend, this server also serves the UI, so the browser treats the
+	// session cookies as first-party — the only arrangement mobile privacy
+	// restrictions accept without user configuration. The API namespace and
+	// non-GET requests keep the structured 404 exactly as before.
+	var spa *spaHandler
+	if dir := strings.TrimSpace(opts.Config.StaticDir); dir != "" {
+		spa = newSPAHandler(dir, logger)
+	}
+
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		if spa != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+			spa.ServeHTTP(w, r)
+			return
+		}
+		notFound(w, r)
+	})
 
 	var handler http.Handler = mux
 	handler = withCSRF(opts.Config, handler)

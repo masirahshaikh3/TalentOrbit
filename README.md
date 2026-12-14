@@ -243,11 +243,12 @@ Defined in [`.env.example`](.env.example) (no real credentials):
 | `DB_CONN_MAX_IDLE_TIME` | `15m` | Go API | Max idle time before recycling |
 | `DB_HEALTH_TIMEOUT` | `2s` | Go API | Readiness ping timeout for `/api/v1/health` |
 | `UPLOAD_DIR` | `var/uploads/cvs` | Go API | Where uploaded CV files are stored (created at startup) |
+| `STATIC_DIR` | *(empty — disabled)* | Go API | Built frontend (`frontend/dist`) to serve from the same origin |
 | `AI_SERVICE_PORT` | `8000` | AI service | HTTP listen port |
 | `POSTGRES_USER` / `POSTGRES_DB` | `talentorbit` | Docker Compose | Database bootstrap |
 | `POSTGRES_PASSWORD` | *(must be set)* | Docker Compose | Required — Compose fails fast if missing |
 | `POSTGRES_PORT` | `5432` | Docker Compose | Host port mapping |
-| `VITE_API_BASE_URL` | `http://localhost:8080` | Frontend (build-time) | API base URL |
+| `VITE_API_BASE_URL` | dev: `http://localhost:8080`, build: *(same-origin)* | Frontend (build-time) | API base URL; unset in a production build → relative URLs |
 
 ## Authentication
 
@@ -296,6 +297,39 @@ their own workspace, so nobody can browse a dashboard that is not theirs.
   it. Because production cookies are `SameSite=None; Secure` (required for cross-origin
   requests to carry them at all), this allow-list is the primary CSRF layer in production;
   development cookies keep `SameSite=Lax` as a second, independent layer.
+
+### Same-origin deployment and mobile browsers
+
+Session cookies only survive when the page and the API share a **site**. On two
+hosts under `*.onrender.com` — a **public-suffix** domain — every frontend→API
+request is cross-site, so the cookies are *third-party* cookies: Safari/iOS
+blocks them outright (Intelligent Tracking Prevention) and mobile Chrome
+restricts them too. Login still returns `200` (the response body carries the
+user) but the `Set-Cookie` is discarded, so every later request arrives
+cookie-less and answers `401`. Desktop Chrome still accepts third-party
+cookies by default, which is why the identical build works there. The failure
+is visible in the logs as `msg="authentication failed"` with
+`reason="missing_access_cookie"` at `INFO` — never the cookie value itself.
+
+The fix is topology, not cookie flags:
+
+- Build the frontend **without** `VITE_API_BASE_URL` and start the API with
+  `STATIC_DIR=frontend/dist`. The Go server then serves the UI from its own
+  origin: `/` and every client route (deep links such as
+  `/candidate/dashboard`) return the app shell, `/api/...` keeps the JSON API,
+  unknown API paths still answer the structured `404`, content-hashed assets
+  are cached `immutable`, and the shell is `no-cache` so redeploys show up
+  immediately.
+- Requests become same-origin → cookies are first-party → no browser setting
+  has to be changed by any user. `SameSite=None; Secure` is kept, so a split
+  two-service deployment on a custom domain (same-site subdomains) continues
+  to work as well.
+- `CORS_ALLOWED_ORIGINS` must list the origin users actually visit: it drives
+  both CORS headers and the CSRF `Origin` check on state-changing requests.
+
+`STATIC_DIR` is empty by default — an API-only deployment behaves exactly as
+before, and a missing build answers `500 static_not_ready` instead of a blank
+page while the API keeps working.
 
 ## API reference
 

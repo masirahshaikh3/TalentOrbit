@@ -71,6 +71,11 @@ type Config struct {
 	MigrationsDir string
 	// UploadDir is where uploaded CVs are stored on disk.
 	UploadDir string
+	// StaticDir is the built frontend (e.g. frontend/dist). When set, the API
+	// serves the single-page app from the same origin, which keeps session
+	// cookies first-party — the topology mobile browsers accept. Empty (the
+	// default) disables static serving entirely.
+	StaticDir string
 }
 
 // Load reads configuration from the environment and validates it.
@@ -105,6 +110,9 @@ func Load() (Config, error) {
 		AutoMigrate:   true,
 		MigrationsDir: strings.TrimSpace(getenv("MIGRATIONS_DIR", filepath.Join("database", "migrations"))),
 		UploadDir:     strings.TrimSpace(getenv("UPLOAD_DIR", filepath.Join("var", "uploads", "cvs"))),
+		// Empty by default: static serving is opt-in so an API-only
+		// deployment keeps its current behaviour exactly.
+		StaticDir: strings.TrimSpace(getenv("STATIC_DIR", "")),
 	}
 
 	if err := validatePort(cfg.Port); err != nil {

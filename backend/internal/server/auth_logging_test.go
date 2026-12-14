@@ -175,8 +175,8 @@ func TestAuthFailureLogMissingCookie(t *testing.T) {
 	}
 
 	entry := logs.require(t, reasonMissingCookie)
-	if entry.level != slog.LevelDebug {
-		t.Errorf("level = %v, want Debug (a signed-out visitor is not a fault)", entry.level)
+	if entry.level != slog.LevelInfo {
+		t.Errorf("level = %v, want Info so the failure is visible in production logs", entry.level)
 	}
 	if entry.attrs["request_id"] != rec.Header().Get(RequestIDHeader) {
 		t.Errorf("request_id = %q, want %q", entry.attrs["request_id"], rec.Header().Get(RequestIDHeader))

@@ -130,9 +130,11 @@ func tokenFailureCause(err error) string {
 // and a pre-classified cause — never the cookie, the token, its claims or any
 // other credential.
 //
-// Levels: a missing cookie is routine for signed-out visitors (Debug), an
-// expired access token is normal lifecycle (Info), everything else is a fault
-// worth attention (Warn).
+// Levels: an expired access token is normal lifecycle (Info), everything else
+// is a fault worth attention (Warn). A missing cookie is logged at Info too:
+// it is the signature of a browser that refused to store or send a
+// cross-site cookie, which is otherwise invisible — the request log would only
+// show a bare 401 and no reason.
 func logAuthFailure(logger *slog.Logger, r *http.Request, id string, err error) {
 	if logger == nil {
 		return
@@ -145,9 +147,7 @@ func logAuthFailure(logger *slog.Logger, r *http.Request, id string, err error) 
 
 	level := slog.LevelWarn
 	switch failure.reason {
-	case reasonMissingCookie:
-		level = slog.LevelDebug
-	case reasonExpiredToken:
+	case reasonMissingCookie, reasonExpiredToken:
 		level = slog.LevelInfo
 	}
 

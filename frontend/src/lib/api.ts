@@ -7,9 +7,19 @@
  * a success is only ever reported after the API confirms one.
  */
 
-const rawBase = import.meta.env.VITE_API_BASE_URL ?? "http://localhost:8080";
+// Base URL of the Go API, without a trailing slash.
+//
+// Development talks to the local Go server; a production build defaults to
+// the page's own origin ("" → relative URLs) so the app and the API share one
+// origin. That is what keeps the session cookies first-party: on two separate
+// hosts under *.onrender.com they are cross-site, and mobile browsers block
+// third-party cookies, which made every post-login request fail with 401.
+// VITE_API_BASE_URL still overrides this for a split (two-service) deploy.
+const rawBase =
+  import.meta.env.VITE_API_BASE_URL ??
+  (import.meta.env.DEV ? "http://localhost:8080" : "");
 
-/** Base URL of the Go API, without a trailing slash. */
+/** Base URL of the Go API, without a trailing slash. Empty means same-origin. */
 export const API_BASE_URL = rawBase.replace(/\/+$/, "");
 
 /** The only browser origin allowed to call the API in local development. */

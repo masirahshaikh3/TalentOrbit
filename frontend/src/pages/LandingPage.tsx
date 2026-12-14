@@ -15,6 +15,7 @@ import {
 } from "lucide-react";
 import Logo from "../components/ui/Logo";
 import { Badge } from "../components/ui/Badge";
+import { API_BASE_URL } from "../lib/api";
 
 const features = [
   {
@@ -366,7 +367,7 @@ export default function LandingPage() {
                 <li><Link to="/login" className="transition hover:text-slate-300">Sign in</Link></li>
                 <li><Link to="/register" className="transition hover:text-slate-300">Register</Link></li>
                 <li>
-                  <a href="http://localhost:8080/api/v1/health" className="transition hover:text-slate-300">
+                  <a href={`${API_BASE_URL}/api/v1/health`} className="transition hover:text-slate-300">
                     API health
                   </a>
                 </li>
